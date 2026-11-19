@@ -1,5 +1,5 @@
 ## build runner
-FROM oven/bun:1 as build-runner
+FROM oven/bun:1 AS build-runner
 
 # Set temp directory
 WORKDIR /tmp/app
@@ -19,7 +19,7 @@ COPY tsconfig.json   .
 RUN bun run build
 
 ## development runner
-FROM oven/bun:1 as dev-runner
+FROM oven/bun:1 AS dev-runner
 
 WORKDIR /app
 
@@ -32,7 +32,7 @@ COPY tsconfig.json .
 CMD [ "bun", "run", "dev" ]
 
 ## production runner
-FROM oven/bun:1-slim as prod-runner
+FROM oven/bun:1-slim AS prod-runner
 
 # Set work directory
 WORKDIR /app
