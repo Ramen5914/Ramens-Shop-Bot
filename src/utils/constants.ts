@@ -6,4 +6,7 @@ export const ConfigStrings = {
     BaseChannelId: "voice.base_channel_id",
     SizedChannelId: "voice.sized_channel_id",
   },
+  Roles: {
+    RolesChannelId: "roles.roles_channel_id",
+  },
 };
