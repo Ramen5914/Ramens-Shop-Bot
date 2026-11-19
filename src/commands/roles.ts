@@ -9,7 +9,7 @@ import {
 } from "discord.js";
 import { Discord, Guard, Slash, SlashGroup, SlashOption } from "discordx";
 import { eq } from "drizzle-orm";
-import { configTable } from "@/db/schema.js";
+import { configTable, reactionRolesMessagesTable } from "@/db/schema.js";
 import { GuildOnly } from "@/guards/GuildOnly.js";
 import { logger } from "@/logger.js";
 import { db } from "@/main.js";
@@ -95,10 +95,24 @@ export class ReactionRoles {
     })
     title: string,
     interaction: CommandInteraction,
-  ) {
+  ): Promise<void> {
     await interaction.deferReply({
       flags: MessageFlags.Ephemeral,
     });
+
+    const exists = await db
+      .select()
+      .from(reactionRolesMessagesTable)
+      .where(eq(reactionRolesMessagesTable.name, title))
+      .get();
+
+    if (exists) {
+      await interaction.editReply({
+        content: `Reaction role embed with title "${title}" already exists.`,
+      });
+
+      return;
+    }
 
     const row = await db
       .select()
@@ -125,9 +139,16 @@ export class ReactionRoles {
     }
 
     if (channel instanceof TextChannel || channel instanceof NewsChannel) {
-      channel.send({
+      const message = await channel.send({
         embeds: [await buildReactionRoleMessage(title, [])],
       });
+
+      const val: typeof reactionRolesMessagesTable.$inferInsert = {
+        id: message.id,
+        name: title,
+      };
+
+      await db.insert(reactionRolesMessagesTable).values(val);
 
       await interaction.editReply({ content: "Embed sent." });
     } else {
