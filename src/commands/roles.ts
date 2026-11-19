@@ -106,6 +106,8 @@ export class ReactionRoles {
       .where(eq(reactionRolesMessagesTable.name, title))
       .get();
 
+    // Hello
+
     if (exists) {
       await interaction.editReply({
         content: `Reaction role embed with title "${title}" already exists.`,
