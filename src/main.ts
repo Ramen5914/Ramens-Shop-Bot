@@ -15,6 +15,7 @@ import { startTwitchNotifications } from "./services/twitchNotifications.js";
 import { startVoiceChatService } from "./services/voiceChat.js";
 import "dotenv/config";
 import { drizzle } from "drizzle-orm/libsql";
+import { relations } from "./db/schema.js";
 import { logger } from "./logger.js";
 
 if (!process.env.DB_FILE_NAME) {
@@ -22,7 +23,7 @@ if (!process.env.DB_FILE_NAME) {
 }
 
 const client = createClient({ url: process.env.DB_FILE_NAME });
-export const db = drizzle({ client });
+export const db = drizzle({ client, relations: relations });
 
 export const bot = new Client({
   botGuilds: [(client) => client.guilds.cache.map((guild) => guild.id)],
