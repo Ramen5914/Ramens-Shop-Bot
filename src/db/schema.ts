@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { defineRelations, sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
@@ -76,4 +76,46 @@ export const minecraftModsTable = sqliteTable(
     ),
     hexColorRangeCheck("minecraft_mods_color_range", table.color),
   ],
+);
+
+export const reactionRolesMessagesTable = sqliteTable(
+  "reaction_roles_messages_table",
+  {
+    id: text().primaryKey(),
+    name: text().notNull(),
+    description: text(),
+  },
+);
+
+export const reactionRolesTable = sqliteTable("reaction_roles_table", {
+  id: text().primaryKey(),
+  name: text().unique().notNull(),
+  emoji: text().unique().notNull(),
+
+  messageId: text("message_id")
+    .notNull()
+    .references(() => reactionRolesMessagesTable.id),
+});
+
+export const relations = defineRelations(
+  {
+    reactionRolesMessagesTable,
+    reactionRolesTable,
+  },
+  (r) => ({
+    reactionRolesMessagesTable: {
+      roles: r.many.reactionRolesTable({
+        from: r.reactionRolesMessagesTable.id,
+        to: r.reactionRolesTable.messageId,
+      }),
+    },
+
+    reactionRolesTable: {
+      message: r.one.reactionRolesMessagesTable({
+        from: r.reactionRolesTable.messageId,
+        to: r.reactionRolesMessagesTable.id,
+        optional: false,
+      }),
+    },
+  }),
 );
