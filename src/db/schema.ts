@@ -82,7 +82,7 @@ export const reactionRolesMessagesTable = sqliteTable(
   "reaction_roles_messages_table",
   {
     id: text().primaryKey(),
-    name: text().notNull(),
+    name: text().notNull().unique(),
     description: text(),
   },
 );
