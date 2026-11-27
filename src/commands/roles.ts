@@ -1,20 +1,31 @@
+import assert from "node:assert";
 import {
   ApplicationCommandOptionType,
+  type AutocompleteInteraction,
   type Channel,
   type CommandInteraction,
   MessageFlags,
   NewsChannel,
   PermissionFlagsBits,
+  type Role,
   TextChannel,
 } from "discord.js";
 import { Discord, Guard, Slash, SlashGroup, SlashOption } from "discordx";
 import { eq } from "drizzle-orm";
-import { configTable, reactionRolesMessagesTable } from "@/db/schema.js";
+import {
+  configTable,
+  reactionRolesMessagesTable,
+  reactionRolesTable,
+} from "@/db/schema.js";
 import { GuildOnly } from "@/guards/GuildOnly.js";
 import { logger } from "@/logger.js";
 import { db } from "@/main.js";
 import { ConfigStrings } from "@/utils/constants.js";
 import { buildReactionRoleMessage } from "@/utils/reactionRoleMessage.js";
+import { syncReactionRoleMessage } from "@/utils/syncReactionRoleMessage.js";
+
+const UNICODE_EMOJI_REGEX = /\p{RGI_Emoji}/gv;
+const CUSTOM_EMOJI_REGEX = /^<(a?):(\w{2,32}):(\d{17,20})>$/;
 
 @Discord()
 @Guard(GuildOnly)
@@ -142,7 +153,7 @@ export class ReactionRoles {
 
     if (channel instanceof TextChannel || channel instanceof NewsChannel) {
       const message = await channel.send({
-        embeds: [await buildReactionRoleMessage(title, [])],
+        embeds: [buildReactionRoleMessage(title, [], true)],
       });
 
       const val: typeof reactionRolesMessagesTable.$inferInsert = {
@@ -156,6 +167,305 @@ export class ReactionRoles {
     } else {
       await interaction.editReply({
         content: "Channel is not the correct type.",
+      });
+    }
+  }
+
+  @Slash({
+    name: "new-option",
+    description: "Add a new option to an existing reaction role message",
+  })
+  async addNewReactionRoleOption(
+    @SlashOption({
+      description: "Reaction role message title",
+      name: "reaction-group",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+      autocomplete: async (interaction: AutocompleteInteraction) => {
+        const query = interaction.options.getFocused().toLowerCase();
+
+        const messages = await db
+          .select({
+            title: reactionRolesMessagesTable.name,
+          })
+          .from(reactionRolesMessagesTable);
+
+        const choices = messages
+          .filter((message) => message.title.toLowerCase().includes(query))
+          .slice(0, 25)
+          .map((message) => ({ name: message.title, value: message.title }));
+
+        await interaction.respond(choices);
+      },
+    })
+    title: string,
+    @SlashOption({
+      description: "Emoji to use for the reaction",
+      name: "emoji",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+    })
+    emoji: string,
+    @SlashOption({
+      description: "Name of option to add",
+      name: "name",
+      required: false,
+      type: ApplicationCommandOptionType.String,
+    })
+    name: string | undefined,
+    @SlashOption({
+      description: "Role to assign",
+      name: "role",
+      required: false,
+      type: ApplicationCommandOptionType.Role,
+    })
+    role: Role | undefined,
+    interaction: CommandInteraction,
+  ): Promise<void> {
+    await interaction.deferReply({
+      flags: MessageFlags.Ephemeral,
+    });
+    assert(interaction.guild);
+
+    if (!name && !role) {
+      await interaction.editReply({
+        content: "You must define either 'name' or 'role'",
+      });
+
+      return;
+    }
+
+    if (name && role) {
+      await interaction.editReply({
+        content: "You must only define 'name' or 'role', not both",
+      });
+
+      return;
+    }
+
+    const message = await db
+      .select()
+      .from(reactionRolesMessagesTable)
+      .where(eq(reactionRolesMessagesTable.name, title))
+      .get();
+
+    if (!message) {
+      await interaction.editReply({
+        content: `Reaction role embed with id "${title}" does not exist`,
+      });
+
+      return;
+    }
+
+    const row = await db
+      .select()
+      .from(configTable)
+      .where(eq(configTable.key, ConfigStrings.Roles.RolesChannelId))
+      .get();
+
+    if (!row?.value) {
+      await interaction.editReply({
+        content: "Reaction roles channel is not set",
+      });
+
+      return;
+    }
+
+    const channel = await interaction.guild?.channels.fetch(row.value);
+
+    if (!channel) {
+      await interaction.editReply({
+        content: "Channel id not found in guild",
+      });
+
+      return;
+    }
+
+    const trimmedEmoji = emoji.trim();
+    const customEmojiMatch = trimmedEmoji.match(CUSTOM_EMOJI_REGEX);
+
+    if (customEmojiMatch) {
+      const guildEmoji = interaction.guild.emojis.cache.get(
+        customEmojiMatch[3],
+      );
+
+      if (!guildEmoji) {
+        await interaction.editReply({
+          content:
+            "You cannot use a custom emoji that comes from another server",
+        });
+
+        return;
+      }
+    } else if (!trimmedEmoji.match(UNICODE_EMOJI_REGEX)) {
+      await interaction.editReply({
+        content: "You must use a public emoji or an emoji from this server",
+      });
+
+      return;
+    }
+
+    let targetRole: Role | null;
+
+    try {
+      if (role) {
+        targetRole = await interaction.guild.roles.fetch(role.id);
+      } else {
+        assert(name);
+        targetRole = await interaction.guild.roles.create({
+          name,
+          reason: `Reaction role created by ${interaction.user.tag}`,
+        });
+      }
+    } catch (error) {
+      logger.error(
+        { error, command: "role create/fetch" },
+        "Failed to create or fetch role",
+      );
+      await interaction.editReply({
+        content:
+          "Failed to create or fetch the role. Check that I have the Manage Roles permission and that my role is above the target role.",
+      });
+      return;
+    }
+
+    if (!targetRole) {
+      await interaction.editReply({ content: "Role not found in this server" });
+      return;
+    }
+
+    await db.insert(reactionRolesTable).values({
+      roleId: targetRole.id,
+      emoji: customEmojiMatch ? customEmojiMatch[3] : trimmedEmoji,
+      messageId: message.id,
+    });
+
+    if (!channel.isTextBased()) {
+      await interaction.editReply({
+        content: "Channel is not a text based channel",
+      });
+      return;
+    }
+
+    try {
+      const { failed } = await syncReactionRoleMessage(
+        interaction.guild,
+        channel,
+        message.id,
+        title,
+        message.alphabetical,
+      );
+
+      await interaction.editReply({
+        content: failed.length
+          ? `Updated "${title}", but failed to react with: ${failed.join(", ")}`
+          : `Updated reaction role message for ${title}`,
+      });
+    } catch (error) {
+      logger.error(
+        { error, command: "new-option sync" },
+        "Failed to sync message",
+      );
+      await interaction.editReply({
+        content:
+          "The option was saved, but updating the message failed. Check my Manage Messages, Add Reactions and Read Message History permissions, then run /roles reaction refresh.",
+      });
+    }
+
+    await interaction.editReply({
+      content: `Updated reaction role message for ${title}`,
+    });
+  }
+
+  @Slash({
+    name: "refresh",
+    description:
+      "Clear and re-add reactions using the message's sorting setting",
+  })
+  async refreshReactions(
+    @SlashOption({
+      description: "Reaction role message title",
+      name: "reaction-group",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+      autocomplete: async (interaction: AutocompleteInteraction) => {
+        const query = interaction.options.getFocused().toLowerCase();
+
+        const messages = await db
+          .select({ title: reactionRolesMessagesTable.name })
+          .from(reactionRolesMessagesTable);
+
+        const choices = messages
+          .filter((m) => m.title.toLowerCase().includes(query))
+          .slice(0, 25)
+          .map((m) => ({ name: m.title, value: m.title }));
+
+        await interaction.respond(choices);
+      },
+    })
+    title: string,
+    interaction: CommandInteraction,
+  ): Promise<void> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    assert(interaction.guild);
+
+    const message = await db
+      .select()
+      .from(reactionRolesMessagesTable)
+      .where(eq(reactionRolesMessagesTable.name, title))
+      .get();
+
+    if (!message) {
+      await interaction.editReply({
+        content: `Reaction role embed "${title}" does not exist`,
+      });
+      return;
+    }
+
+    const row = await db
+      .select()
+      .from(configTable)
+      .where(eq(configTable.key, ConfigStrings.Roles.RolesChannelId))
+      .get();
+
+    if (!row?.value) {
+      await interaction.editReply({
+        content: "Reaction roles channel is not set",
+      });
+      return;
+    }
+
+    const channel = await interaction.guild.channels.fetch(row.value);
+
+    if (!channel?.isTextBased()) {
+      await interaction.editReply({
+        content: "Reaction roles channel is missing or not text based",
+      });
+      return;
+    }
+
+    try {
+      const { failed } = await syncReactionRoleMessage(
+        interaction.guild,
+        channel,
+        message.id,
+        title,
+        message.alphabetical,
+      );
+
+      await interaction.editReply({
+        content: failed.length
+          ? `Refreshed "${title}", but failed to react with: ${failed.join(", ")}`
+          : `Refreshed reactions for "${title}"`,
+      });
+    } catch (error) {
+      logger.error(
+        { error, command: "refresh" },
+        "Failed to refresh reactions",
+      );
+      await interaction.editReply({
+        content:
+          "Failed to refresh reactions. Check that I have Manage Messages, Add Reactions and Read Message History permissions.",
       });
     }
   }
