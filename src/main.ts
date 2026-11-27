@@ -65,18 +65,6 @@ bot.once(Events.ClientReady, async () => {
   logger.info("Bot started");
 });
 
-bot.on(Events.MessageReactionAdd, async (reaction, user) => {
-  try {
-    logger.info(`Reaction Emoji Name: ${reaction.emoji.name}`);
-    await bot.executeReaction(reaction, user);
-  } catch (error) {
-    logger.error(
-      { error, command: "reaction event" },
-      "Failed to handle message reaction",
-    );
-  }
-});
-
 bot.on("interactionCreate", async (interaction: Interaction) => {
   const isTwitchCommand =
     (interaction.isChatInputCommand() || interaction.isAutocomplete()) &&
