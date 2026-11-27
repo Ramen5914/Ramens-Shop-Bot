@@ -90,9 +90,10 @@ export const reactionRolesMessagesTable = sqliteTable(
 
 // TODO handle animated emojis properly
 export const reactionRolesTable = sqliteTable("reaction_roles_table", {
-  id: text().primaryKey(),
-  name: text().unique().notNull(),
+  id: int().primaryKey({ autoIncrement: true }),
+  roleId: text().unique().notNull(),
   emoji: text().unique().notNull(),
+  index: int().notNull().default(0),
 
   messageId: text("message_id")
     .notNull()
