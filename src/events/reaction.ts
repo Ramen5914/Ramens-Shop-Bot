@@ -21,14 +21,14 @@ export class Reactions {
     reaction,
     user,
   ]: ArgsOf<"messageReactionAdd">): Promise<void> {
-    const configRow = await db
+    const roleChannelDb = await db
       .select()
       .from(configTable)
       .where(eq(configTable.key, ConfigStrings.Roles.RolesChannelId))
       .get();
 
-    if (configRow) {
-      if (configRow.value === reaction.message.channelId) {
+    if (roleChannelDb) {
+      if (roleChannelDb.value === reaction.message.channelId) {
         await handleReactionRoleAdd(reaction, user);
       }
     }
