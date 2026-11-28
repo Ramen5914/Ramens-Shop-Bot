@@ -11,7 +11,7 @@ import {
   TextChannel,
 } from "discord.js";
 import { Discord, Guard, Slash, SlashGroup, SlashOption } from "discordx";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   configTable,
   reactionRolesMessagesTable,
@@ -374,6 +374,237 @@ export class ReactionRoles {
 
     await interaction.editReply({
       content: `Updated reaction role message for ${title}`,
+    });
+  }
+
+  @Slash({
+    name: "remove-option",
+    description: "Remove an option from a reaction role message",
+  })
+  async removeReactionRoleOption(
+    @SlashOption({
+      description: "Reaction role message title",
+      name: "reaction-group",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+      autocomplete: async (interaction: AutocompleteInteraction) => {
+        const query = interaction.options.getFocused().toLowerCase();
+
+        const messages = await db
+          .select({ title: reactionRolesMessagesTable.name })
+          .from(reactionRolesMessagesTable);
+
+        await interaction.respond(
+          messages
+            .filter((message) => message.title.toLowerCase().includes(query))
+            .slice(0, 25)
+            .map((message) => ({ name: message.title, value: message.title })),
+        );
+      },
+    })
+    title: string,
+    @SlashOption({
+      description: "Role assigned by the option to remove",
+      name: "role",
+      required: true,
+      type: ApplicationCommandOptionType.Role,
+    })
+    role: Role,
+    interaction: CommandInteraction,
+  ): Promise<void> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    assert(interaction.guild);
+
+    const message = await db
+      .select()
+      .from(reactionRolesMessagesTable)
+      .where(eq(reactionRolesMessagesTable.name, title))
+      .get();
+
+    if (!message) {
+      await interaction.editReply({
+        content: `Reaction role message "${title}" does not exist`,
+      });
+      return;
+    }
+
+    const option = await db
+      .select()
+      .from(reactionRolesTable)
+      .where(
+        and(
+          eq(reactionRolesTable.messageId, message.id),
+          eq(reactionRolesTable.roleId, role.id),
+        ),
+      )
+      .get();
+
+    if (!option) {
+      await interaction.editReply({
+        content: `${role} is not an option in "${title}"`,
+      });
+      return;
+    }
+
+    const config = await db
+      .select()
+      .from(configTable)
+      .where(eq(configTable.key, ConfigStrings.Roles.RolesChannelId))
+      .get();
+
+    if (!config?.value) {
+      await interaction.editReply({
+        content: "Reaction roles channel is not set",
+      });
+      return;
+    }
+
+    const channel = await interaction.guild.channels.fetch(config.value);
+
+    if (!channel?.isTextBased()) {
+      await interaction.editReply({
+        content: "Reaction roles channel is missing or not text based",
+      });
+      return;
+    }
+
+    await db
+      .delete(reactionRolesTable)
+      .where(eq(reactionRolesTable.id, option.id));
+
+    try {
+      const { failed } = await syncReactionRoleMessage(
+        interaction.guild,
+        channel,
+        message.id,
+        title,
+        message.alphabetical,
+      );
+
+      await interaction.editReply({
+        content: failed.length
+          ? `Removed ${role} from "${title}", but failed to react with: ${failed.join(", ")}`
+          : `Removed ${role} from "${title}"`,
+      });
+    } catch (error) {
+      logger.error(
+        { error, command: "remove-option sync" },
+        "Failed to sync message after removing an option",
+      );
+      await interaction.editReply({
+        content: `Removed ${role} from "${title}", but updating the message failed. Run /roles reaction refresh to sync it.`,
+      });
+    }
+  }
+
+  @Slash({
+    name: "remove-message",
+    description: "Remove an entire reaction role message",
+  })
+  async removeReactionRoleMessage(
+    @SlashOption({
+      description: "Reaction role message title",
+      name: "reaction-group",
+      required: true,
+      type: ApplicationCommandOptionType.String,
+      autocomplete: async (interaction: AutocompleteInteraction) => {
+        const query = interaction.options.getFocused().toLowerCase();
+
+        const messages = await db
+          .select({ title: reactionRolesMessagesTable.name })
+          .from(reactionRolesMessagesTable);
+
+        await interaction.respond(
+          messages
+            .filter((message) => message.title.toLowerCase().includes(query))
+            .slice(0, 25)
+            .map((message) => ({ name: message.title, value: message.title })),
+        );
+      },
+    })
+    title: string,
+    interaction: CommandInteraction,
+  ): Promise<void> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    assert(interaction.guild);
+
+    const message = await db
+      .select()
+      .from(reactionRolesMessagesTable)
+      .where(eq(reactionRolesMessagesTable.name, title))
+      .get();
+
+    if (!message) {
+      await interaction.editReply({
+        content: `Reaction role message "${title}" does not exist`,
+      });
+      return;
+    }
+
+    const config = await db
+      .select()
+      .from(configTable)
+      .where(eq(configTable.key, ConfigStrings.Roles.RolesChannelId))
+      .get();
+
+    if (!config?.value) {
+      await interaction.editReply({
+        content: "Reaction roles channel is not set",
+      });
+      return;
+    }
+
+    const channel = await interaction.guild.channels.fetch(config.value);
+
+    if (!channel?.isTextBased()) {
+      await interaction.editReply({
+        content: "Reaction roles channel is missing or not text based",
+      });
+      return;
+    }
+
+    try {
+      const discordMessage = await channel.messages.fetch(message.id);
+      await discordMessage.delete();
+    } catch (error) {
+      if (
+        typeof error !== "object" ||
+        error === null ||
+        !("code" in error) ||
+        error.code !== 10008
+      ) {
+        logger.error(
+          { error, command: "remove-message delete" },
+          "Failed to delete reaction role message",
+        );
+        await interaction.editReply({
+          content: "Failed to delete the reaction role message from Discord",
+        });
+        return;
+      }
+    }
+
+    try {
+      await db
+        .delete(reactionRolesTable)
+        .where(eq(reactionRolesTable.messageId, message.id));
+      await db
+        .delete(reactionRolesMessagesTable)
+        .where(eq(reactionRolesMessagesTable.id, message.id));
+    } catch (error) {
+      logger.error(
+        { error, command: "remove-message database cleanup" },
+        "Failed to remove reaction role message from the database",
+      );
+      await interaction.editReply({
+        content:
+          "The Discord message was deleted, but removing its database records failed.",
+      });
+      return;
+    }
+
+    await interaction.editReply({
+      content: `Removed reaction role message "${title}"`,
     });
   }
 
