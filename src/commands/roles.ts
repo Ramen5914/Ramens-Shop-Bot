@@ -285,16 +285,27 @@ export class ReactionRoles {
     const customEmojiMatch = trimmedEmoji.match(CUSTOM_EMOJI_REGEX);
 
     if (customEmojiMatch) {
-      const guildEmoji = interaction.guild.emojis.cache.get(
-        customEmojiMatch[3],
-      );
+      let guildEmojiIds: Set<string>;
 
-      if (!guildEmoji) {
+      try {
+        const guildEmojis = await interaction.guild.emojis.fetch();
+        guildEmojiIds = new Set(guildEmojis.keys());
+      } catch (error) {
+        logger.error(
+          { error, command: "guild emoji fetch" },
+          "Failed to refresh guild emojis",
+        );
+        await interaction.editReply({
+          content: "Failed to refresh this server's emojis. Please try again.",
+        });
+        return;
+      }
+
+      if (!guildEmojiIds.has(customEmojiMatch[3])) {
         await interaction.editReply({
           content:
             "You cannot use a custom emoji that comes from another server",
         });
-
         return;
       }
     } else if (!trimmedEmoji.match(UNICODE_EMOJI_REGEX)) {
